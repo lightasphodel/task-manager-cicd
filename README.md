@@ -18,3 +18,5 @@
   Job main-release-candidate, который запускается только для ветки main;
 - scripts/release-check.ps1 — общая проверка релиз-кандидата
   (SHA-256 JAR + smoke test REST API), используется и в Jenkins, и в GitHub Actions.
+
+PR check: feature/task-priority -> main
