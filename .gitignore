@@ -5,3 +5,5 @@ diagnostics-build-*.zip
 *.iml
 .vscode/
 hs_err_pid*.log
+release-candidate/
+downloaded/

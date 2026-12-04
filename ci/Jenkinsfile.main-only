@@ -1,0 +1,139 @@
+/*
+ * ЛР (часть 2), индивидуальное задание № 5:
+ * «Добавить условный запуск дополнительного Job только для ветки main».
+ *
+ * Этот файл — ЛОКАЛЬНАЯ ОТЛАДКА задания в Jenkins перед переносом в GitHub Actions.
+ * Основа — базовый Jenkinsfile из методички (ci/Jenkinsfile.base).
+ * Добавлено:
+ *   1) определение текущей ветки (работает и в Multibranch, и в обычном Pipeline);
+ *   2) этап «Main only: Release Candidate», который выполняется ТОЛЬКО для main
+ *      (when { expression { ... } }) и только если все предыдущие этапы успешны;
+ *   3) архивирование результата этапа: JAR, его SHA-256, release-info.txt, логи приложения.
+ * Логика проверки вынесена в scripts/release-check.ps1 и без изменений
+ * используется в GitHub Actions (.github/workflows/ci.yml, Job main-release-candidate).
+ */
+
+// Имя ветки без префиксов: 'origin/main' -> 'main', 'refs/heads/main' -> 'main'.
+// BRANCH_NAME задаёт Multibranch Pipeline, GIT_BRANCH — обычный Pipeline после checkout.
+def resolveBranch() {
+    def b = env.BRANCH_NAME ?: env.GIT_BRANCH ?: ''
+    return b.replaceFirst('^origin/', '').replaceFirst('^refs/heads/', '')
+}
+
+pipeline {
+    agent {
+        label 'windows-java21-agent'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+
+    environment {
+        JAR_NAME   = 'task-manager-cicd-1.0.0.jar'
+        RC_DIR     = 'release-candidate'
+        // Порт smoke test. 8080 занят самим Jenkins, поэтому 18080.
+        SMOKE_PORT = '18080'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                echo 'Получение исходного кода из Git'
+                script {
+                    def scmVars = checkout scm
+                    env.GIT_COMMIT = scmVars.GIT_COMMIT
+                    if (!env.BRANCH_NAME) {
+                        env.GIT_BRANCH = scmVars.GIT_BRANCH
+                    }
+                    env.CI_BRANCH = resolveBranch()
+                    echo "Ветка: ${env.CI_BRANCH}, коммит: ${env.GIT_COMMIT}"
+                    echo "Этап 'Main only: Release Candidate' будет ${env.CI_BRANCH == 'main' ? 'ВЫПОЛНЕН' : 'ПРОПУЩЕН'}"
+                }
+                // Результаты прошлого запуска не должны попасть в новый архив.
+                bat "if exist ${env.RC_DIR} rmdir /s /q ${env.RC_DIR}"
+            }
+        }
+
+        stage('Toolchain') {
+            steps {
+                bat 'java -version'
+                bat 'mvn -version'
+                bat 'git --version'
+            }
+        }
+
+        stage('Build and Verify') {
+            steps {
+                bat 'mvn -B -ntp clean verify'
+            }
+        }
+
+        stage('Generate Reports') {
+            steps {
+                bat 'mvn -B -ntp surefire-report:report-only'
+                bat 'mvn -B -ntp jacoco:report'
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // ИНДИВИДУАЛЬНОЕ ЗАДАНИЕ № 5
+        // Аналог отдельного Job в GitHub Actions:
+        //   needs: verify                    -> этап стоит после проверки и
+        //                                      не запускается, если она упала;
+        //   if: github.ref == 'refs/heads/main' -> when { expression { ... } }.
+        // ---------------------------------------------------------------
+        stage('Main only: Release Candidate') {
+            when {
+                expression { env.CI_BRANCH == 'main' }
+            }
+            steps {
+                echo "Ветка main: проверка релиз-кандидата ${env.JAR_NAME}"
+                powershell """
+                    & .\\scripts\\release-check.ps1 `
+                        -JarPath 'target\\${env.JAR_NAME}' `
+                        -OutDir '${env.RC_DIR}' `
+                        -Port ${env.SMOKE_PORT} `
+                        -Branch '${env.CI_BRANCH}' `
+                        -Commit '${env.GIT_COMMIT}' `
+                        -BuildId 'jenkins-${env.JOB_NAME}-${env.BUILD_NUMBER}'
+                """
+            }
+            post {
+                always {
+                    // Сохраняется и при ошибке smoke test: в архиве будут логи приложения.
+                    archiveArtifacts(
+                        artifacts: "${env.RC_DIR}/**",
+                        allowEmptyArchive: true,
+                        fingerprint: true
+                    )
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            junit(
+                allowEmptyResults: true,
+                testResults: 'target/surefire-reports/TEST-*.xml,target/failsafe-reports/TEST-*.xml'
+            )
+            archiveArtifacts(
+                artifacts: 'target/surefire-reports/**,target/failsafe-reports/**,target/site/**',
+                allowEmptyArchive: true
+            )
+        }
+        success {
+            archiveArtifacts(
+                artifacts: "target/${env.JAR_NAME}",
+                fingerprint: true
+            )
+            echo "Сборка успешна. Ветка: ${env.CI_BRANCH}"
+        }
+        failure {
+            echo 'Pipeline завершился с ошибкой: этап main-only не выполнялся или упал.'
+        }
+    }
+}
