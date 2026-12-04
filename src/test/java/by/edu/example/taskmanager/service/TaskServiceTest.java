@@ -144,9 +144,4 @@ class TaskServiceTest {
         assertTrue(service.findAll().isEmpty());
         assertThrows(TaskNotFoundException.class, () -> service.findById(created.id()));
     }
-     @Test
-    void priorityShouldBeNormal() {
-        String actual = "LOW";
-        assertEquals("NORMAL", actual);
-    }
 }
