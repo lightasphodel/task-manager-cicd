@@ -34,7 +34,7 @@ public class TaskService {
         if (title == null || title.isBlank()) {
             throw new IllegalArgumentException("Название задачи не должно быть пустым");
         }
-        String normalizedTitle = title.trim()
+        String normalizedTitle = title.trim();
         String normalizedDescription = description == null ? "" : description.trim();
         TaskPriority effectivePriority = priority == null ? TaskPriority.NORMAL : priority;
 
