@@ -1,0 +1,7 @@
+target/
+ci-diagnostics/
+diagnostics-build-*.zip
+.idea/
+*.iml
+.vscode/
+hs_err_pid*.log
